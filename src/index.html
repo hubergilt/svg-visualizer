@@ -1,0 +1,676 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <title>SVG Visualizer</title>
+    <style>
+        :root {
+            --bg: #141414; --surface: #1c1c1c; --surface2: #242424;
+            --border: #2e2e2e; --border2: #383838; --accent: #4e9eff;
+            --accent-dim: #1a3a5c; --text: #e0e0e0; --text-dim: #888;
+            --text-faint: #555; --danger: #ff5f57;
+            --sidebar-w: 220px; --toolbar-h: 44px; --status-h: 26px;
+            --radius: 6px;
+            --mono: "JetBrains Mono", "Fira Mono", monospace;
+            --sans: "Geist", "Inter", system-ui, sans-serif;
+        }
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: var(--sans); background: var(--bg); color: var(--text);
+            display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+            user-select: none;
+        }
+        /* ── TOOLBAR ── */
+        #toolbar {
+            height: var(--toolbar-h); background: var(--surface);
+            border-bottom: 1px solid var(--border); display: flex;
+            align-items: center; gap: 2px; padding: 0 10px; flex-shrink: 0;
+        }
+        .tb-sep { width: 1px; height: 20px; background: var(--border2); margin: 0 4px; }
+        .tb-btn {
+            display: flex; align-items: center; justify-content: center; gap: 5px;
+            height: 30px; padding: 0 9px; border-radius: var(--radius);
+            border: none; background: transparent; color: var(--text-dim);
+            font-family: var(--sans); font-size: 12px; font-weight: 500;
+            cursor: pointer; transition: background 0.12s, color 0.12s; white-space: nowrap;
+        }
+        .tb-btn:hover { background: var(--surface2); color: var(--text); }
+        .tb-btn:active { background: var(--border); }
+        .tb-btn.active { color: var(--accent); }
+        .tb-btn svg { flex-shrink: 0; }
+        #zoom-display {
+            font-family: var(--mono); font-size: 11px; color: var(--text-dim);
+            min-width: 48px; text-align: center; padding: 0 6px;
+            height: 28px; line-height: 28px; background: var(--bg);
+            border: 1px solid var(--border); border-radius: var(--radius);
+        }
+        #filename-display {
+            flex: 1; text-align: center; font-size: 12px; font-weight: 500;
+            color: var(--text-dim); overflow: hidden; text-overflow: ellipsis;
+            white-space: nowrap; padding: 0 16px; pointer-events: none;
+        }
+        /* ── BODY ── */
+        #body { display: flex; flex: 1; overflow: hidden; }
+        /* ── SIDEBAR ── */
+        #sidebar {
+            width: var(--sidebar-w); min-width: var(--sidebar-w);
+            background: var(--surface); border-right: 1px solid var(--border);
+            display: flex; flex-direction: column; overflow: hidden;
+            transition: width 0.2s ease, min-width 0.2s ease, opacity 0.2s;
+        }
+        #sidebar.hidden { width: 0; min-width: 0; opacity: 0; pointer-events: none; }
+        #sidebar-header {
+            font-size: 10px; font-weight: 600; letter-spacing: 0.08em;
+            text-transform: uppercase; color: var(--text-faint);
+            padding: 10px 12px 6px; border-bottom: 1px solid var(--border);
+            display: flex; align-items: center; justify-content: space-between;
+        }
+        #file-count {
+            font-family: var(--mono); font-size: 10px; color: var(--text-faint);
+            background: var(--surface2); border-radius: 10px; padding: 1px 6px;
+        }
+        #thumbnail-list {
+            flex: 1; overflow-y: auto; padding: 6px;
+            scrollbar-width: thin; scrollbar-color: var(--border2) transparent;
+        }
+        .thumb-item {
+            position: relative; border-radius: var(--radius);
+            border: 1.5px solid transparent; cursor: pointer; overflow: hidden;
+            margin-bottom: 6px; background: var(--surface2);
+            transition: border-color 0.15s, background 0.15s;
+        }
+        .thumb-item:hover { border-color: var(--border2); }
+        .thumb-item.active { border-color: var(--accent); background: var(--accent-dim); }
+        .thumb-preview {
+            width: 100%; height: 90px; display: flex; align-items: center;
+            justify-content: center; padding: 8px;
+            background-image:
+                linear-gradient(45deg,#2a2a2a 25%,transparent 25%),
+                linear-gradient(-45deg,#2a2a2a 25%,transparent 25%),
+                linear-gradient(45deg,transparent 75%,#2a2a2a 75%),
+                linear-gradient(-45deg,transparent 75%,#2a2a2a 75%);
+            background-size: 10px 10px;
+            background-position: 0 0, 0 5px, 5px -5px, -5px 0;
+        }
+        .thumb-preview svg { max-width: 100%; max-height: 100%; }
+        .thumb-label {
+            font-size: 10px; color: var(--text-dim); padding: 5px 8px;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+            border-top: 1px solid var(--border); font-family: var(--mono);
+        }
+        .thumb-item.active .thumb-label { color: var(--accent); }
+        .thumb-remove {
+            position: absolute; top: 4px; right: 4px; width: 18px; height: 18px;
+            border-radius: 50%; background: rgba(0,0,0,0.6); border: none;
+            color: #aaa; font-size: 11px; cursor: pointer;
+            display: none; align-items: center; justify-content: center; line-height: 1;
+        }
+        .thumb-item:hover .thumb-remove { display: flex; }
+        .thumb-remove:hover { background: var(--danger); color: #fff; }
+        /* ── MAIN CANVAS ── */
+        #main { flex: 1; position: relative; overflow: hidden; }
+        #canvas-area { width: 100%; height: 100%; position: relative; }
+        #checker-bg {
+            position: absolute; inset: 0;
+            background-image:
+                linear-gradient(45deg,#222 25%,transparent 25%),
+                linear-gradient(-45deg,#222 25%,transparent 25%),
+                linear-gradient(45deg,transparent 75%,#222 75%),
+                linear-gradient(-45deg,transparent 75%,#222 75%);
+            background-size: 20px 20px;
+            background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+            background-color: #1a1a1a; opacity: 0; transition: opacity 0.2s;
+        }
+        #checker-bg.visible { opacity: 1; }
+        #svg-container { position: absolute; inset: 0; }
+        #svg-container svg { width: 100%; height: 100%; }
+        #drop-overlay {
+            position: absolute; inset: 0; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; gap: 14px; z-index: 10;
+            background: var(--bg); opacity: 1; transition: opacity 0.2s; pointer-events: all;
+        }
+        #drop-overlay.hidden { opacity: 0; pointer-events: none; }
+        #drop-overlay.drag-active { background: var(--accent-dim); border: 2px dashed var(--accent); }
+        .drop-icon { color: var(--text-faint); }
+        .drop-title { font-size: 18px; font-weight: 600; color: var(--text-dim); }
+        .drop-sub { font-size: 12px; color: var(--text-faint); }
+        .drop-btn {
+            margin-top: 6px; padding: 8px 20px; background: var(--accent);
+            color: #fff; border: none; border-radius: var(--radius);
+            font-size: 13px; font-weight: 600; cursor: pointer;
+            font-family: var(--sans); transition: opacity 0.15s;
+        }
+        .drop-btn:hover { opacity: 0.85; }
+        /* ── METADATA PANEL ── */
+        #meta-panel {
+            position: absolute; bottom: calc(var(--status-h) + 8px); right: 10px;
+            background: rgba(20,20,20,0.92); border: 1px solid var(--border2);
+            border-radius: var(--radius); padding: 10px 14px;
+            font-family: var(--mono); font-size: 11px; color: var(--text-dim);
+            line-height: 1.8; backdrop-filter: blur(8px); min-width: 180px;
+            z-index: 20; transition: opacity 0.2s;
+        }
+        #meta-panel.hidden { opacity: 0; pointer-events: none; }
+        #meta-panel strong { color: var(--accent); display: inline-block; min-width: 60px; }
+        /* ── STATUS BAR ── */
+        #statusbar {
+            height: var(--status-h); background: var(--surface);
+            border-top: 1px solid var(--border); display: flex; align-items: center;
+            padding: 0 12px; gap: 16px; font-family: var(--mono);
+            font-size: 10px; color: var(--text-faint); flex-shrink: 0;
+        }
+        #statusbar span { display: flex; align-items: center; gap: 5px; }
+        #statusbar .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+        #status-right { margin-left: auto; }
+        /* ── TOAST ── */
+        #toast {
+            position: fixed; bottom: 40px; left: 50%;
+            transform: translateX(-50%) translateY(10px);
+            background: var(--surface2); border: 1px solid var(--border2);
+            color: var(--text); font-size: 12px; padding: 8px 16px;
+            border-radius: 20px; opacity: 0; transition: opacity 0.2s, transform 0.2s;
+            pointer-events: none; z-index: 100; white-space: nowrap;
+        }
+        #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+        ::-webkit-scrollbar { width: 5px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
+    </style>
+</head>
+<body>
+    <!-- TOOLBAR -->
+    <div id="toolbar">
+        <button class="tb-btn" id="btn-open" title="Open files (Ctrl+O)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+            </svg>Open
+        </button>
+        <div class="tb-sep"></div>
+        <button class="tb-btn" id="btn-prev" title="Previous (←)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <button class="tb-btn" id="btn-next" title="Next (→)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+        <div class="tb-sep"></div>
+        <button class="tb-btn" id="btn-zoom-in" title="Zoom In (Ctrl++)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                <line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>
+            </svg>
+        </button>
+        <div id="zoom-display">100%</div>
+        <button class="tb-btn" id="btn-zoom-out" title="Zoom Out (Ctrl+-)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                <line x1="8" y1="11" x2="14" y2="11"/>
+            </svg>
+        </button>
+        <button class="tb-btn" id="btn-fit" title="Fit to window (Ctrl+0)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+            </svg>Fit
+        </button>
+        <button class="tb-btn" id="btn-reset" title="Actual size (Ctrl+1)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>Reset
+        </button>
+        <div id="filename-display">—</div>
+        <button class="tb-btn" id="btn-checker" title="Toggle checkerboard (Ctrl+G)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="4" height="4" fill="currentColor" stroke="none"/>
+                <rect x="11" y="3" width="4" height="4" fill="currentColor" stroke="none"/>
+                <rect x="7" y="7" width="4" height="4" fill="currentColor" stroke="none"/>
+                <rect x="15" y="7" width="4" height="4" fill="currentColor" stroke="none"/>
+                <rect x="3" y="11" width="4" height="4" fill="currentColor" stroke="none"/>
+                <rect x="11" y="11" width="4" height="4" fill="currentColor" stroke="none"/>
+            </svg>Checker
+        </button>
+        <button class="tb-btn" id="btn-meta" title="Show metadata">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/>
+                <line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>Info
+        </button>
+        <button class="tb-btn" id="btn-export" title="Export as PNG (Ctrl+E)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>Export PNG
+        </button>
+        <button class="tb-btn" id="btn-sidebar" title="Toggle sidebar (Ctrl+B)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/>
+            </svg>
+        </button>
+    </div>
+
+    <!-- BODY -->
+    <div id="body">
+        <div id="sidebar">
+            <div id="sidebar-header">Files <span id="file-count">0</span></div>
+            <div id="thumbnail-list"></div>
+        </div>
+        <div id="main">
+            <div id="canvas-area">
+                <div id="checker-bg"></div>
+                <div id="svg-container"></div>
+                <div id="drop-overlay">
+                    <svg class="drop-icon" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                        <polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+                    </svg>
+                    <div class="drop-title">Drop SVG files here</div>
+                    <div class="drop-sub">or open them with the button below</div>
+                    <button class="drop-btn" id="drop-open-btn">Browse files…</button>
+                </div>
+            </div>
+            <div id="meta-panel" class="hidden">
+                <div><strong>File:</strong> <span id="meta-name">—</span></div>
+                <div><strong>Size:</strong> <span id="meta-size">—</span></div>
+                <div><strong>Width:</strong> <span id="meta-w">—</span></div>
+                <div><strong>Height:</strong> <span id="meta-h">—</span></div>
+                <div><strong>ViewBox:</strong> <span id="meta-vb">—</span></div>
+                <div><strong>Elements:</strong> <span id="meta-els">—</span></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- STATUS BAR -->
+    <div id="statusbar">
+        <span><span class="dot"></span><span id="status-file">No file loaded</span></span>
+        <span id="status-right">SVG Visualizer</span>
+    </div>
+    <div id="toast"></div>
+
+    <!-- svg-pan-zoom injected by Tauri asset protocol -->
+    <script src="svg-pan-zoom.min.js"></script>
+
+    <script>
+    // ── Tauri bootstrap ───────────────────────────────────────────────────────
+    // window.__TAURI__ is injected by the Tauri webview after the page loads.
+    // We must wait for it before calling any Tauri APIs.
+    // Surface JS errors visibly in the UI (helpful for release builds without devtools)
+    window.onerror = (msg, src, line, col, err) => {
+        const el = document.getElementById('toast');
+        if (el) { el.textContent = 'JS Error: ' + msg; el.classList.add('show'); }
+        console.error('JS ERROR:', msg, src, line, err);
+        return false;
+    };
+    window.addEventListener('unhandledrejection', e => {
+        const el = document.getElementById('toast');
+        if (el) { el.textContent = 'Error: ' + (e.reason?.message || e.reason || 'unknown'); el.classList.add('show'); }
+        console.error('Unhandled promise rejection:', e.reason);
+    });
+
+    function waitForTauri(cb) {
+        if (window.__TAURI__ && window.__TAURI__.core) {
+            cb();
+        } else {
+            setTimeout(() => waitForTauri(cb), 10);
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => waitForTauri(startApp));
+
+    function startApp() {
+    // ── Tauri API ─────────────────────────────────────────────────────────────
+    const { invoke } = window.__TAURI__.core;
+    const { listen }  = window.__TAURI__.event;
+
+    // ── STATE ─────────────────────────────────────────────────────────────────
+    let files        = [];   // array of absolute path strings
+    let currentIndex = -1;
+    let panZoom      = null;
+    let checkerOn    = false;
+    let metaVisible  = false;
+    let sidebarVisible = true;
+    let fileContents = {};   // path → svg text
+    let pendingExportBase64 = null; // base64 PNG waiting for save path
+    let fileMeta     = {};   // path → { viewBox, width, height }
+
+    // ── ELEMENTS ──────────────────────────────────────────────────────────────
+    const svgContainer = document.getElementById('svg-container');
+    const dropOverlay  = document.getElementById('drop-overlay');
+    const checkerBg    = document.getElementById('checker-bg');
+    const zoomDisplay  = document.getElementById('zoom-display');
+    const filenameDisp = document.getElementById('filename-display');
+    const thumbList    = document.getElementById('thumbnail-list');
+    const fileCount    = document.getElementById('file-count');
+    const metaPanel    = document.getElementById('meta-panel');
+    const statusFile   = document.getElementById('status-file');
+    const sidebar      = document.getElementById('sidebar');
+    const toast        = document.getElementById('toast');
+
+    // ── TOAST ─────────────────────────────────────────────────────────────────
+    let toastTimer;
+    function showToast(msg) {
+        toast.textContent = msg;
+        toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('show'), 2500);
+    }
+
+    // ── FILE LOADING (via Tauri invoke) ───────────────────────────────────────
+    function openDialog() {
+        invoke('pick_files').catch(e => showToast('Dialog error: ' + e));
+    }
+
+    async function loadPaths(paths) {
+        const newPaths = paths.filter(p => p.endsWith('.svg') && !files.includes(p));
+        if (!newPaths.length) return;
+
+        try {
+            const results = await invoke('read_svgs', { paths: newPaths });
+            const loaded = [];
+            for (const r of results) {
+                if (r.ok) {
+                    const f = r.ok;
+                    fileContents[f.path] = f.content;
+                    fileMeta[f.path]     = { viewBox: f.view_box, width: f.width, height: f.height };
+                    if (!files.includes(f.path)) { files.push(f.path); loaded.push(f.path); }
+                    invoke('add_recent', { path: f.path }).catch(() => {});
+                } else if (r.error) {
+                    showToast('Error: ' + r.error);
+                }
+            }
+            if (!loaded.length) return;
+            rebuildThumbnails();
+            if (currentIndex === -1) loadFile(0);
+        } catch (e) {
+            showToast('Failed to read files: ' + e);
+        }
+    }
+
+    function removeFile(idx) {
+        files.splice(idx, 1);
+        if (!files.length) {
+            currentIndex = -1;
+            clearCanvas();
+            dropOverlay.classList.remove('hidden');
+        } else {
+            if (currentIndex >= files.length) currentIndex = files.length - 1;
+            loadFile(currentIndex);
+        }
+        rebuildThumbnails();
+    }
+
+    function loadFile(idx) {
+        if (idx < 0 || idx >= files.length) return;
+        currentIndex = idx;
+        const filePath = files[idx];
+        const svgText  = fileContents[filePath];
+        if (!svgText) { showToast('Content not loaded'); return; }
+
+        dropOverlay.classList.add('hidden');
+        svgContainer.innerHTML = svgText;
+        const svg = svgContainer.querySelector('svg');
+        if (!svg) { showToast('Invalid SVG'); return; }
+
+        svg.removeAttribute('width');
+        svg.removeAttribute('height');
+        svg.style.width  = '100%';
+        svg.style.height = '100%';
+
+        if (panZoom) { try { panZoom.destroy(); } catch(_) {} panZoom = null; }
+
+        panZoom = svgPanZoom(svg, {
+            zoomEnabled: true, controlIconsEnabled: false,
+            fit: true, center: true, minZoom: 0.02, maxZoom: 100,
+            onZoom: updateZoomDisplay,
+        });
+        setTimeout(() => {
+            panZoom.resize(); panZoom.fit(); panZoom.center();
+            updateZoomDisplay(panZoom.getZoom());
+        }, 50);
+
+        const name = filePath.split('/').pop();
+        filenameDisp.textContent = name;
+        statusFile.textContent   = filePath;
+        document.title           = name + ' — SVG Visualizer';
+        updateMeta(filePath, svg);
+        highlightThumb(idx);
+    }
+
+    function clearCanvas() {
+        if (panZoom) { try { panZoom.destroy(); } catch(_) {} panZoom = null; }
+        svgContainer.innerHTML   = '';
+        filenameDisp.textContent = '—';
+        statusFile.textContent   = 'No file loaded';
+        document.title           = 'SVG Visualizer';
+        zoomDisplay.textContent  = '—';
+    }
+
+    // ── THUMBNAILS ────────────────────────────────────────────────────────────
+    function rebuildThumbnails() {
+        thumbList.innerHTML = '';
+        fileCount.textContent = files.length;
+        files.forEach((fp, i) => {
+            const item    = document.createElement('div');
+            item.className = 'thumb-item' + (i === currentIndex ? ' active' : '');
+
+            const preview = document.createElement('div');
+            preview.className = 'thumb-preview';
+            const raw = fileContents[fp];
+            if (raw) {
+                const tmp = document.createElement('div');
+                tmp.innerHTML = raw;
+                const s = tmp.querySelector('svg');
+                if (s) {
+                    s.removeAttribute('width'); s.removeAttribute('height');
+                    s.style.maxWidth = '100%'; s.style.maxHeight = '70px';
+                    preview.appendChild(s);
+                }
+            }
+
+            const label = document.createElement('div');
+            label.className   = 'thumb-label';
+            label.textContent = fp.split('/').pop();
+            label.title       = fp;
+
+            const rm = document.createElement('button');
+            rm.className = 'thumb-remove'; rm.textContent = '×'; rm.title = 'Remove';
+            rm.onclick = e => { e.stopPropagation(); removeFile(i); };
+
+            item.appendChild(preview); item.appendChild(label); item.appendChild(rm);
+            item.onclick = () => loadFile(i);
+            thumbList.appendChild(item);
+        });
+    }
+
+    function highlightThumb(idx) {
+        thumbList.querySelectorAll('.thumb-item').forEach((el, i) =>
+            el.classList.toggle('active', i === idx));
+        const active = thumbList.querySelectorAll('.thumb-item')[idx];
+        if (active) active.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
+    // ── METADATA ──────────────────────────────────────────────────────────────
+    function updateMeta(filePath, svg) {
+        const raw    = fileContents[filePath] || '';
+        const meta   = fileMeta[filePath] || {};
+        const sizeKB = raw ? (new TextEncoder().encode(raw).length / 1024).toFixed(1) : '—';
+
+        document.getElementById('meta-name').textContent = filePath.split('/').pop() || filePath;
+        document.getElementById('meta-size').textContent = sizeKB + ' KB';
+        document.getElementById('meta-w').textContent    = meta.width   || '—';
+        document.getElementById('meta-h').textContent    = meta.height  || '—';
+        document.getElementById('meta-vb').textContent   = meta.viewBox || '—';
+        document.getElementById('meta-els').textContent  = svg.querySelectorAll('*').length;
+    }
+
+    // ── ZOOM ──────────────────────────────────────────────────────────────────
+    function updateZoomDisplay(z) {
+        if (z == null && panZoom) z = panZoom.getZoom();
+        if (z != null) zoomDisplay.textContent = Math.round(z * 100) + '%';
+    }
+    function doZoomIn()  { if (panZoom) { panZoom.zoomIn();    updateZoomDisplay(); } }
+    function doZoomOut() { if (panZoom) { panZoom.zoomOut();   updateZoomDisplay(); } }
+    function doFit()     { if (panZoom) { panZoom.fit();       panZoom.center(); updateZoomDisplay(); } }
+    function doReset()   { if (panZoom) { panZoom.resetZoom(); panZoom.center(); updateZoomDisplay(); } }
+
+    // ── PNG EXPORT ────────────────────────────────────────────────────────────
+    // Strategy: draw SVG onto a canvas element and export as PNG.
+    // This avoids the offscreen-WebView snapshot complexity entirely.
+    async function exportPng() {
+        const svg = svgContainer.querySelector('svg');
+        if (!svg) { showToast('No SVG loaded'); return; }
+
+        const meta = fileMeta[files[currentIndex]] || {};
+        let W = parseFloat(meta.width) || 0;
+        let H = parseFloat(meta.height) || 0;
+        if (!W || !H) {
+            const vb = (meta.viewBox || '').trim().split(/[\s,]+/);
+            if (vb.length === 4) { W = parseFloat(vb[2]) || 800; H = parseFloat(vb[3]) || 600; }
+        }
+        W = W || 800; H = H || 600;
+
+        showToast('Preparing export…');
+
+        // Build a clean standalone SVG string.
+        const clone = svg.cloneNode(true);
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+        clone.setAttribute('width', W);
+        clone.setAttribute('height', H);
+        const svgStr = clone.outerHTML.replace(/<\?[^>]*\?>/g, '');
+
+        // Render to canvas via Image + Blob.
+        const scale  = 2;
+        const canvas = document.createElement('canvas');
+        canvas.width  = W * scale;
+        canvas.height = H * scale;
+        const ctx = canvas.getContext('2d');
+
+        const blob = new Blob([svgStr], { type: 'image/svg+xml' });
+        const url  = URL.createObjectURL(blob);
+
+        const img = new Image();
+        img.onload = async () => {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            URL.revokeObjectURL(url);
+
+            // Get PNG as base64.
+            const dataUrl   = canvas.toDataURL('image/png');
+            const base64    = dataUrl.replace(/^data:image\/png;base64,/, '');
+
+            const baseName = (files[currentIndex] || 'export').split('/').pop().replace(/\.svg$/i, '');
+            // Rust opens the save dialog and fires 'save-path-picked' with the chosen path.
+            pendingExportBase64 = base64;
+            invoke('pick_save_path', { suggested: baseName + '.png' }).catch(() => {});
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            showToast('SVG render failed');
+        };
+        img.src = url;
+    }
+
+    // ── DRAG & DROP ───────────────────────────────────────────────────────────
+    // Visual drag feedback (actual file paths come from tauri://drag-* events below).
+    document.addEventListener('dragover', e => e.preventDefault());
+    document.addEventListener('drop', e => {
+        // Prevent default browser handling; actual paths come via Tauri event below.
+        e.preventDefault();
+    });
+
+
+
+    // ── TOOLBAR ───────────────────────────────────────────────────────────────
+    document.getElementById('btn-open').onclick      = openDialog;
+    document.getElementById('drop-open-btn').onclick = openDialog;
+    document.getElementById('btn-prev').onclick      = () => loadFile(currentIndex - 1);
+    document.getElementById('btn-next').onclick      = () => loadFile(currentIndex + 1);
+    document.getElementById('btn-zoom-in').onclick   = doZoomIn;
+    document.getElementById('btn-zoom-out').onclick  = doZoomOut;
+    document.getElementById('btn-fit').onclick       = doFit;
+    document.getElementById('btn-reset').onclick     = doReset;
+    document.getElementById('btn-export').onclick    = exportPng;
+
+    document.getElementById('btn-checker').onclick = () => {
+        checkerOn = !checkerOn;
+        checkerBg.classList.toggle('visible', checkerOn);
+        document.getElementById('btn-checker').classList.toggle('active', checkerOn);
+    };
+    document.getElementById('btn-meta').onclick = () => {
+        metaVisible = !metaVisible;
+        metaPanel.classList.toggle('hidden', !metaVisible);
+        document.getElementById('btn-meta').classList.toggle('active', metaVisible);
+    };
+    document.getElementById('btn-sidebar').onclick = () => {
+        sidebarVisible = !sidebarVisible;
+        sidebar.classList.toggle('hidden', !sidebarVisible);
+        document.getElementById('btn-sidebar').classList.toggle('active', !sidebarVisible);
+    };
+
+    // ── KEYBOARD SHORTCUTS ────────────────────────────────────────────────────
+    document.addEventListener('keydown', e => {
+        const ctrl = e.ctrlKey || e.metaKey;
+        if (ctrl && e.key === '=') { e.preventDefault(); doZoomIn(); }
+        if (ctrl && e.key === '-') { e.preventDefault(); doZoomOut(); }
+        if (ctrl && e.key === '0') { e.preventDefault(); doFit(); }
+        if (ctrl && e.key === '1') { e.preventDefault(); doReset(); }
+        if (ctrl && e.key === 'o') { e.preventDefault(); openDialog(); }
+        if (ctrl && e.key === 'e') { e.preventDefault(); exportPng(); }
+        if (ctrl && e.key === 'b') document.getElementById('btn-sidebar').click();
+        if (ctrl && e.key === 'g') document.getElementById('btn-checker').click();
+        if (e.key === 'ArrowLeft'  && !ctrl) { e.preventDefault(); loadFile(currentIndex - 1); }
+        if (e.key === 'ArrowRight' && !ctrl) { e.preventDefault(); loadFile(currentIndex + 1); }
+    });
+
+    // ── INIT (await listeners before loading files) ───────────────────────────
+    // listen() is async — we must await it so handlers are registered
+    // before any events fire (e.g. files-picked from a fast dialog).
+    async function init() {
+
+        // Register all event listeners first, wait for all to be active.
+        await Promise.all([
+            listen('files-picked', event => {
+                const paths = event.payload;
+                if (paths && paths.length) loadPaths(paths);
+                else showToast('No SVG files selected');
+            }),
+            listen('save-path-picked', async event => {
+                const savePath = event.payload;
+                if (!savePath || !pendingExportBase64) return;
+                const base64 = pendingExportBase64;
+                pendingExportBase64 = null;
+                try {
+                    await invoke('save_png', { path: savePath, dataBase64: base64 });
+                    showToast('PNG exported!');
+                    invoke('reveal_in_folder', { path: savePath }).catch(() => {});
+                } catch(e) {
+                    showToast('Export failed: ' + e);
+                }
+            }),
+            listen('tauri://drag-drop', event => {
+                dropOverlay.classList.remove('drag-active');
+                if (files.length) dropOverlay.classList.add('hidden');
+                const paths = (event.payload.paths || []).filter(p => p.endsWith('.svg'));
+                if (paths.length) loadPaths(paths);
+                else showToast('Please drop SVG files');
+            }),
+            listen('tauri://drag-enter', () => {
+                dropOverlay.classList.add('drag-active');
+                if (files.length) dropOverlay.classList.remove('hidden');
+            }),
+            listen('tauri://drag-leave', () => {
+                dropOverlay.classList.remove('drag-active');
+                if (files.length) dropOverlay.classList.add('hidden');
+            }),
+        ]);
+
+        // Now safe to load CLI files — events are definitely live.
+        try {
+            const cliFiles = await invoke('get_cli_files');
+            if (cliFiles && cliFiles.length) await loadPaths(cliFiles);
+        } catch(e) {
+        }
+    }
+    init();
+    } // end startApp
+    </script>
+</body>
+</html>

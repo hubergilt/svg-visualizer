@@ -1,0 +1,20 @@
+# Rust
+/target/
+Cargo.lock
+
+# Tauri
+/src-tauri/target/
+/src-tauri/.tauri/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
